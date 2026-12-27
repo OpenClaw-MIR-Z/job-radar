@@ -2,10 +2,10 @@
 
 两块都是为「失败之后不把系统拖垮」设计的：
 
-1) 城市游标（scheduler_state.json）
+1) 任务游标（scheduler_state.json）
    任务矩阵是「关键词(外层) × 城市(内层)」。如果单轮被限流/风控截断，
-   固定顺序会让尾部城市被系统性饿死。把「本轮从哪个城市开始」持久化，
-   每轮按实际成功数推进，长期覆盖就均匀了。
+   固定顺序会让尾部任务被系统性饿死。把「完整矩阵里的扁平下标」持久化，
+   每轮按实际成功数环形推进，长期覆盖就均匀了。
    与「关键词按 tm_yday 逐日轮转」是两个正交维度。
 
 2) 熔断冷却闸（risk_cooldown.json）
@@ -26,13 +26,13 @@ from typing import Any
 CST = timezone(timedelta(hours=8))
 
 DEFAULTS: dict[str, Any] = {
-    "city_offset": 0,
+    "task_offset": 0,
     "runs_total": 0,
     "last_run_at": "",
     "last_offset": 0,
     "last_done": 0,
     "last_stop_reason": "",
-    "n_cities": 0,
+    "n_tasks_total": 0,
 }
 
 
@@ -49,7 +49,7 @@ def load(p: Path) -> dict[str, Any]:
             loaded = json.loads(p.read_text(encoding="utf-8") or "{}")
             if isinstance(loaded, dict):
                 data.update(loaded)
-                data["city_offset"] = int(data.get("city_offset", 0) or 0)
+                data["task_offset"] = int(data.get("task_offset", 0) or 0)
     except Exception:  # noqa: BLE001
         # 状态文件损坏不该阻塞采集：退回默认值，下一轮自会重写。
         pass
@@ -66,24 +66,26 @@ def save(p: Path, data: dict[str, Any]) -> None:
         pass
 
 
-def advance(offset: int, done: int, n_cities: int) -> int:
-    """按实际成功数推进游标。done 用成功数而非尝试数 —— 被打断的那个
-    城市不算完成，下一轮要从它开始。"""
-    if n_cities <= 0:
+def advance(offset: int, done: int, total_tasks: int) -> int:
+    """按实际成功数推进游标（环形，在完整任务矩阵里数）。
+
+    done 用成功数而非尝试数：被打断的那个任务不算完成，下一轮从它开始。
+    """
+    if total_tasks <= 0:
         return 0
-    return (int(offset) + max(0, int(done))) % n_cities
+    return (int(offset) + max(0, int(done))) % int(total_tasks)
 
 
 def record(p: Path, cur: dict[str, Any], *, offset: int, done: int,
-           n_cities: int, stop_reason: str = "") -> dict[str, Any]:
+           total_tasks: int, stop_reason: str = "") -> dict[str, Any]:
     out: dict[str, Any] = {
-        "city_offset": advance(offset, done, n_cities),
+        "task_offset": advance(offset, done, total_tasks),
         "runs_total": int(cur.get("runs_total", 0)) + 1,
         "last_run_at": datetime.now(CST).isoformat(timespec="seconds"),
         "last_offset": int(offset),
         "last_done": int(done),
         "last_stop_reason": stop_reason,
-        "n_cities": int(n_cities),
+        "n_tasks_total": int(total_tasks),
     }
     save(p, out)
     return out

@@ -9,7 +9,7 @@
 # 说明：脚本会把仓库拷一份干净副本到 /tmp/job-radar-demo/ 再跑，
 #       不碰仓库自己的 data/，也不联网、不接触任何真实账号。
 
-set -u
+set -eu
 
 STEP=0
 PACE="${DEMO_PACE:-7}"
@@ -32,7 +32,8 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 1
 fi
 
-DEMO_DIR="/tmp/job-radar-demo"
+DEMO_DIR="$(mktemp -d "${TMPDIR:-/tmp}/job-radar-demo.XXXXXX")"
+trap 'rm -rf "$DEMO_DIR"' EXIT
 
 pause() {
   if [ "$STEP" = "1" ]; then
@@ -44,8 +45,6 @@ pause() {
 }
 
 # ── 0. 干净副本 ────────────────────────────────────────────────
-rm -rf "${DEMO_DIR:?}"
-mkdir -p "$DEMO_DIR"
 cp -R "$SRC/radar" "$SRC/fixtures" "$SRC/tests" "$SRC/config.json" "$SRC/schema.sql" "$DEMO_DIR/"
 cd "$DEMO_DIR" || exit 1
 
@@ -76,8 +75,9 @@ printf '  → 退出码 %s（3 = 熔断，不重试）\n' "${PIPESTATUS[0]}"
 pause
 
 printf '\n\033[1m⑤ 冷却门禁 —— 再跑一次，被挡在门外\033[0m\n'
-python3 -m radar.main run
-printf '  → 退出码 %s（冷却期内不起浏览器、不发日报）\n' "$?"
+rc=0
+python3 -m radar.main run || rc=$?
+printf '  → 退出码 %s（冷却期内不起浏览器、不发日报）\n' "$rc"
 pause
 
 printf '\n\033[1m⑥ 查看冷却闸并清除\033[0m\n'

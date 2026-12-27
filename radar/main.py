@@ -67,6 +67,9 @@ def cmd_check(cfg: Any) -> int:
     if gold.exists():
         n = len(json.loads(gold.read_text(encoding="utf-8")).get("cases", []))
         _log(f"[金标] {gold}（{n} 条）")
+    else:
+        _log(f"[金标] ✗ 找不到金标: {gold}")
+        return 1
     hook = cfg.webhook()
     _log(f"[推送] WECOM_WEBHOOK {'已配置' if hook else '未配置（可选，不配则只本地出日报）'}")
     cooling, det = state.risk_active(state.risk_path_for(cfg.root))
@@ -82,6 +85,31 @@ def _analyze(cfg: Any, st: store.Store) -> int:
         st.apply_analysis(row["job_id"], fields)
     _log(f"[分析] 完成 {len(rows)} 条岗位的结构化 + fit 评分")
     return len(rows)
+
+
+def _handle_circuit(cfg: Any, st: store.Store, run_id: str, e: sources.SourceBlocked,
+                    stats: dict[str, Any], *, allow_push: bool,
+                    task: dict[str, Any] | None = None) -> None:
+    """统一熔断处理：记 task 账、写冷却闸、按开关推告警。采集与补 JD 共用。"""
+    stats["stop_reason"] = f"风控熔断 {e.code}"
+    stats["circuit_broken"] = True
+    st.log_task(
+        run_id,
+        task or {"query": "(detail)", "city": "", "page": 0},
+        status="circuit_broken", attempts=1,
+        error_code=e.code, error_message=e.message,
+    )
+    _log(f"\n[熔断] {e.code} {e.message}")
+    codes = cfg.get("risk.cooldown_codes") or ["ENVIRONMENT_RISK"]
+    if e.code in codes:
+        hours = float(cfg.get("risk.cooldown_hours", 24))
+        state.risk_set(state.risk_path_for(cfg.root), hours=hours,
+                       code=e.code, message=e.message)
+        _log(f"[冷却] 已写冷却闸 {hours:g}h：到期前自动跳过采集（立即重试用 run --force）")
+    if allow_push and cfg.webhook() and cfg.get("push.alert_on_circuit_break", True):
+        res = report.push_markdown(
+            cfg.webhook(), report.build_circuit_alert(e.code, e.message, run_id))
+        _log(f"[告警] 熔断通知推送: {'成功' if res['ok'] else res.get('error')}")
 
 
 def _collect(cfg: Any, source: Any, st: store.Store, run_id: str,
@@ -105,21 +133,8 @@ def _collect(cfg: Any, source: Any, st: store.Store, run_id: str,
             _log(f"      见到 {seen} 条，新增 {new_n} 条")
         except sources.SourceBlocked as e:
             stats["tasks_failed"] += 1
-            stats["stop_reason"] = f"风控熔断 {e.code}"
-            st.log_task(run_id, task, status="circuit_broken", attempts=1,
-                        error_code=e.code, error_message=e.message)
-            _log(f"\n[熔断] {e.code} {e.message}")
-            codes = cfg.get("risk.cooldown_codes") or ["ENVIRONMENT_RISK"]
-            if e.code in codes:
-                hours = float(cfg.get("risk.cooldown_hours", 24))
-                state.risk_set(state.risk_path_for(cfg.root), hours=hours,
-                               code=e.code, message=e.message)
-                _log(f"[冷却] 已写冷却闸 {hours:g}h：到期前自动跳过采集（立即重试用 run --force）")
-            if allow_push and cfg.webhook():
-                res = report.push_markdown(
-                    cfg.webhook(), report.build_circuit_alert(e.code, e.message, run_id))
-                _log(f"[告警] 熔断通知推送: {'成功' if res['ok'] else res.get('error')}")
-            stats["circuit_broken"] = True
+            _handle_circuit(cfg, st, run_id, e, stats,
+                            allow_push=allow_push, task=task)
             stats["elapsed"] = f"{time.time() - started:.0f}s"
             return stats
     stats["elapsed"] = f"{time.time() - started:.0f}s"
@@ -153,8 +168,18 @@ def _fetch_details(cfg: Any, source: Any, st: store.Store, run_stats: dict[str, 
 def cmd_run(cfg: Any, *, do_push: bool = False, force: bool = False,
             simulate_block: bool = False) -> int:
     run_id = f"{datetime.now(CST).strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:4]}"
-    root = cfg.root
     st = store.Store(cfg.db_path(), cfg.schema_path())
+    try:
+        return _run_inner(cfg, st, run_id, do_push=do_push, force=force,
+                          simulate_block=simulate_block)
+    finally:
+        # 无论正常返回、熔断还是异常，连接都必须关掉
+        st.close()
+
+
+def _run_inner(cfg: Any, st: store.Store, run_id: str, *, do_push: bool,
+               force: bool, simulate_block: bool) -> int:
+    root = cfg.root
 
     # ── 1) 冷却闸：熔断过就别再撞，连数据源都不打开 ──
     if not force:
@@ -167,17 +192,16 @@ def cmd_run(cfg: Any, *, do_push: bool = False, force: bool = False,
             st.finish_run(run_id, status="risk_cooldown", tasks_total=0, tasks_ok=0,
                           tasks_failed=0, jobs_seen=0, jobs_new=0,
                           stop_reason="风控冷却中，跳过本轮")
-            st.close()
             return RC_CIRCUIT
 
-    # ── 2) 任务矩阵（城市起点按上轮结果轮转）──
+    # ── 2) 任务矩阵（游标 = 完整矩阵里的扁平下标，环形推进）──
     sched_path = state.path_for(root)
     sched = state.load(sched_path)
-    offset = int(sched.get("city_offset", 0) or 0)
-    n_cities = max(1, len(cfg.cities))
-    tasks = cfg.build_tasks(city_offset=offset)
+    offset = int(sched.get("task_offset", 0) or 0)
+    full_total = len(cfg.task_matrix())
+    tasks = cfg.build_tasks(task_offset=offset)
     if offset and tasks:
-        _log(f"[游标] 第 {int(sched.get('runs_total', 0)) + 1} 轮，起点 rotate={offset}"
+        _log(f"[游标] 第 {int(sched.get('runs_total', 0)) + 1} 轮，task_offset={offset}"
              f" → 首个任务「{tasks[0]['city']} × {tasks[0]['query']}」")
 
     source = sources.FixtureSource(
@@ -194,7 +218,12 @@ def cmd_run(cfg: Any, *, do_push: bool = False, force: bool = False,
     # ── 3) 分析层永远是纯本地计算：熔断也要跑，否则入库岗位全是裸数据 ──
     _analyze(cfg, st)
     if not circuit:
-        _fetch_details(cfg, source, st, stats)
+        try:
+            _fetch_details(cfg, source, st, stats)
+        except sources.SourceBlocked as e:
+            # JD 补全阶段同样会撞风控：走同一套熔断处理，不能让它冒泡成 rc=1
+            circuit = True
+            _handle_circuit(cfg, st, run_id, e, stats, allow_push=do_push)
         if stats.get("details_fetched"):
             _analyze(cfg, st)   # JD 补全后重算一次，0→1 之类信号只在正文里
 
@@ -202,14 +231,14 @@ def cmd_run(cfg: Any, *, do_push: bool = False, force: bool = False,
     if stale:
         _log(f"[维护] 标记下架 {stale} 条")
 
-    # 按实际成功数推进城市游标
+    # 按实际成功数推进任务游标
     if tasks:
         new_sched = state.record(
             sched_path, sched, offset=offset,
-            done=int(stats.get("tasks_ok", 0)), n_cities=n_cities,
+            done=int(stats.get("tasks_ok", 0)), total_tasks=full_total,
             stop_reason=stats.get("stop_reason", ""))
         _log(f"[游标] 本轮 {stats.get('tasks_ok', 0)}/{len(tasks)} 个任务成功"
-             f" → 下轮 rotate={new_sched['city_offset']}")
+             f" → 下轮 task_offset={new_sched['task_offset']}（共 {full_total} 个任务）")
 
     st.finish_run(
         run_id,
@@ -248,7 +277,6 @@ def cmd_run(cfg: Any, *, do_push: bool = False, force: bool = False,
 
     _log(f"\n[完成] 新增 {stats.get('jobs_new', 0)} 条 | 在招 {st.count_active()} 条"
          f"（AI 向 {st.count_active_ai()} 条）| 耗时 {stats.get('elapsed', '-')}")
-    st.close()
     return RC_CIRCUIT if circuit else RC_OK
 
 

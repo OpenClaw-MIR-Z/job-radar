@@ -72,23 +72,13 @@ class Config:
         env_name = self.get("push.wecom_webhook_env", "WECOM_WEBHOOK")
         return os.environ.get(env_name, "").strip()
 
-    def build_tasks(self, city_offset: int = 0) -> list[dict[str, Any]]:
-        """生成 (关键词 × 城市 × 页) 采集任务矩阵。
+    def task_matrix(self) -> list[dict[str, Any]]:
+        """完整任务矩阵：关键词（按 tm_yday 轮转）× 城市 × 页，不截断。
 
-        排序策略（重要，别改回城市外层）：
-            关键词为外层、城市为内层。原因：任务会被 max_tasks_per_run 截断。
-            若城市在外层，「深圳 6 个词」就会吃掉整个配额，排在后面的城市整城丢失。
-
-        两个正交的轮转维度：
-            ① 关键词按 tm_yday 逐日推进（daily offset）；
-            ② 城市按 city_offset 旋转（由 state.py 的持久化游标提供）。
-
-        为什么城市也要轮转 —— 真实平台上单轮可能因为限流/风控被截断，
-        矩阵顺序固定时，被跳过的永远是尾部城市；传入 city_offset 后每轮起点前移，
-        长期覆盖均匀。
+        排序：关键词外层、城市内层。原因：任务会被 max_tasks_per_run 截断；
+        若城市在外层，一个词就能吃掉全部配额，后面的城市整城丢失。
         """
         pages = int(self.get("monitor.pages_per_task", 1))
-        cap = int(self.get("rate_limit.max_tasks_per_run", 40))
         hard_cap_page = int(self.get("rate_limit.max_page_per_query_city", 3))
         pages = max(1, min(pages, hard_cap_page))
 
@@ -97,17 +87,27 @@ class Config:
             offset = datetime.now(CST).timetuple().tm_yday % len(queries)
             queries = queries[offset:] + queries[:offset]
 
-        cities = self.cities
-        if cities and city_offset:
-            k = int(city_offset) % len(cities)
-            cities = cities[k:] + cities[:k]
-
         tasks: list[dict[str, Any]] = []
         for query in queries:
-            for city in cities:
+            for city in self.cities:
                 for page in range(1, pages + 1):
                     tasks.append({"query": query, "city": city, "page": page})
-        return tasks[:cap]
+        return tasks
+
+    def build_tasks(self, task_offset: int = 0) -> list[dict[str, Any]]:
+        """本轮任务：从完整矩阵的 task_offset 处环形取 max_tasks_per_run 个。
+
+        游标是「完整矩阵里的扁平下标」，由 state.py 持久化、按上轮实际成功数推进。
+        这样每轮的起点一定前移（不再被「上限恰好是城市数的倍数」卡住不动），
+        长期跑下来整个矩阵都会被覆盖到。
+        """
+        cap = int(self.get("rate_limit.max_tasks_per_run", 40))
+        full = self.task_matrix()
+        if not full:
+            return []
+        k = int(task_offset) % len(full)
+        ring = full[k:] + full[:k]
+        return ring[:max(0, cap)]
 
 
 def load(path: str | Path | None = None) -> Config:

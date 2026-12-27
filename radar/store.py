@@ -66,6 +66,15 @@ def labels_of(raw: dict[str, Any]) -> str:
     return "、".join(out)
 
 
+def _text(v: Any) -> str:
+    """任意输入归一成去空白字符串：None → ''，list/tuple → 「、」拼接。"""
+    if v is None:
+        return ""
+    if isinstance(v, (list, tuple)):
+        return "、".join(str(x).strip() for x in v if str(x).strip())
+    return str(v).strip()
+
+
 class Store:
     def __init__(self, db_path: Path, schema_path: Path) -> None:
         db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -127,38 +136,53 @@ class Store:
     # ── 职位 upsert ───────────────────────────────────────────
     def upsert_jobs(self, items: Iterable[dict[str, Any]],
                     source: dict[str, Any]) -> tuple[int, int, list[str]]:
-        """返回 (见到数, 新增数, 新增 job_key 列表)。"""
+        """返回 (见到数, 新增数, 新增 job_key 列表)。
+
+        所有文本字段先归一（None→''、list→「、」拼接）；已入库岗位的
+        描述字段在非空时更新，不再只更新 4 个字段。
+        """
         seen = 0
         new_keys: list[str] = []
         for raw in items:
             seen += 1
-            job_id = str(raw.get("job_id") or "").strip()
-            security_id = str(raw.get("security_id") or "").strip()
+            raw = raw if isinstance(raw, dict) else {}
+            job_id = _text(raw.get("job_id"))
+            security_id = _text(raw.get("security_id"))
             job_key = job_id or security_id
             synthetic = 0
             if not job_key:
-                basis = f"{raw.get('title','')}|{raw.get('company','')}|{raw.get('city','')}"
+                basis = f"{_text(raw.get('title'))}|{_text(raw.get('company'))}|{_text(raw.get('city'))}"
                 job_key = "sha1:" + hashlib.sha1(basis.encode("utf-8")).hexdigest()[:16]
                 synthetic = 1
 
-            labels = labels_of(raw)
-            benefits = raw.get("benefits") or "、".join(raw.get("welfare") or [])
-            company_scale = raw.get("company_scale") or raw.get("scale") or ""
-            company_stage = raw.get("company_stage") or raw.get("stage") or ""
+            row = {
+                "title": _text(raw.get("title")),
+                "company": _text(raw.get("company")),
+                "salary_raw": _text(raw.get("salary")),
+                "city": _text(raw.get("city")),
+                "district": _text(raw.get("district")),
+                "business_district": _text(raw.get("business_district")),
+                "experience": _text(raw.get("experience")),
+                "education": _text(raw.get("education")),
+                "labels": labels_of(raw),
+                "benefits": _text(raw.get("benefits")) or _text(raw.get("welfare")),
+                "employment_type": _text(raw.get("employment_type") or raw.get("job_type")),
+                "company_scale": _text(raw.get("company_scale") or raw.get("scale")),
+                "company_stage": _text(raw.get("company_stage") or raw.get("stage")),
+                "industry": _text(raw.get("industry")),
+                "address": _text(raw.get("address")),
+            }
             exists = self.conn.execute(
                 "SELECT 1 FROM jobs WHERE job_id=?", (job_key,)
             ).fetchone()
 
             if exists:
+                sets = ", ".join(f"{k}=COALESCE(NULLIF(?, ''), {k})" for k in row)
                 self.conn.execute(
-                    "UPDATE jobs SET last_seen_at=?, seen_count=seen_count+1, is_active=1,"
-                    " salary_raw=COALESCE(NULLIF(?,''),salary_raw),"
-                    " labels=COALESCE(NULLIF(?,''),labels),"
-                    " company_scale=COALESCE(NULLIF(?,''),company_scale),"
-                    " company_stage=COALESCE(NULLIF(?,''),company_stage)"
-                    " WHERE job_id=?",
-                    (now_iso(), raw.get("salary", ""), labels,
-                     company_scale, company_stage, job_key),
+                    f"UPDATE jobs SET last_seen_at=?, seen_count=seen_count+1, is_active=1,"
+                    f" raw_json=?, {sets} WHERE job_id=?",
+                    (now_iso(), json.dumps(raw, ensure_ascii=False),
+                     *row.values(), job_key),
                 )
             else:
                 ts = now_iso()
@@ -172,13 +196,11 @@ class Store:
                     ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,1,?,?,?,?)""",
                     (
                         job_key, security_id, job_key,
-                        raw.get("title", ""), raw.get("company", ""), raw.get("salary", ""),
-                        raw.get("city", ""), raw.get("district", ""),
-                        raw.get("business_district", ""), raw.get("experience", ""),
-                        raw.get("education", ""), labels, benefits,
-                        raw.get("employment_type") or raw.get("job_type", ""),
-                        company_scale, company_stage, raw.get("industry", ""),
-                        raw.get("address", ""),
+                        row["title"], row["company"], row["salary_raw"], row["city"],
+                        row["district"], row["business_district"], row["experience"],
+                        row["education"], row["labels"], row["benefits"],
+                        row["employment_type"], row["company_scale"], row["company_stage"],
+                        row["industry"], row["address"],
                         ts, ts, source.get("query", ""), source.get("city", ""),
                         json.dumps(raw, ensure_ascii=False), synthetic,
                     ),

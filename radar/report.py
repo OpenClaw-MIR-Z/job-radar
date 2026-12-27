@@ -22,6 +22,8 @@ from typing import Any
 
 CST = timezone(timedelta(hours=8))
 _MAX_BYTES = 4000
+# 多片推送时每片尾部追加 "— i/total —" 注释；分片预算先扣掉这部分字节
+_SUFFIX_RESERVE = 64
 
 
 def _post_json(url: str, payload: dict[str, Any], timeout: int = 20) -> dict[str, Any]:
@@ -38,8 +40,27 @@ def _post_json(url: str, payload: dict[str, Any], timeout: int = 20) -> dict[str
         return {"errcode": -1, "errmsg": f"{type(e).__name__}: {e}"}
 
 
+def _split_line_by_bytes(line: str, max_bytes: int) -> list[str]:
+    """按字符边界切超长行，保证每片 UTF-8 字节数 ≤ max_bytes（不会劈开多字节字符）。"""
+    parts: list[str] = []
+    buf: list[str] = []
+    size = 0
+    for ch in line:
+        b = len(ch.encode("utf-8"))
+        if size + b > max_bytes and buf:
+            parts.append("".join(buf))
+            buf, size = [], 0
+        buf.append(ch)
+        size += b
+    if buf:
+        parts.append("".join(buf))
+    return parts or [""]
+
+
 def chunk_markdown(text: str, max_bytes: int = _MAX_BYTES) -> list[str]:
-    """按行边界分片，保证每片 UTF-8 字节数不超限。"""
+    """按行边界分片，保证每片 UTF-8 字节数不超限；超长行按字符边界切。"""
+    if max_bytes <= 0:
+        raise ValueError("max_bytes must be > 0")
     chunks: list[str] = []
     current: list[str] = []
     current_bytes = 0
@@ -47,13 +68,10 @@ def chunk_markdown(text: str, max_bytes: int = _MAX_BYTES) -> list[str]:
     for line in text.split("\n"):
         line_bytes = len(line.encode("utf-8")) + 1
         if line_bytes > max_bytes:
-            # 单行就超限（极端情况）：硬切
             if current:
                 chunks.append("\n".join(current))
                 current, current_bytes = [], 0
-            raw = line.encode("utf-8")
-            for i in range(0, len(raw), max_bytes):
-                chunks.append(raw[i:i + max_bytes].decode("utf-8", errors="ignore"))
+            chunks.extend(_split_line_by_bytes(line, max_bytes))
             continue
         if current_bytes + line_bytes > max_bytes:
             chunks.append("\n".join(current))
@@ -217,10 +235,15 @@ def build_circuit_alert(code: str, message: str, run_id: str) -> str:
 # 推送
 # ─────────────────────────────────────────────────────────────
 def push_markdown(webhook: str, markdown: str, max_bytes: int = _MAX_BYTES) -> dict[str, Any]:
-    """分片推送。返回 {ok, chunks, results}。"""
+    """分片推送。返回 {ok, chunks, results}。
+
+    分片体按 (max_bytes - 尾注预留) 切，保证加上 "— i/total —" 后每片仍 ≤ max_bytes。
+    已知限制：多片中途失败时，已发出的片不会撤回；重跑会重新发（无跨片幂等）。
+    """
     if not webhook:
         return {"ok": False, "chunks": 0, "results": [], "error": "未配置 webhook"}
-    chunks = chunk_markdown(markdown, max_bytes)
+    budget = max(1, int(max_bytes) - _SUFFIX_RESERVE)
+    chunks = chunk_markdown(markdown, budget)
     results = []
     total = len(chunks)
     for i, c in enumerate(chunks, 1):
