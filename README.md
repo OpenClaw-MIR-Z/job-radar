@@ -19,6 +19,8 @@ python3 -m radar.main run         # 离线跑一轮（fixture：22 条构造岗�
 python3 -m unittest discover -s tests -v    # 20 个测试
 ```
 
+想看完整演示：`bash demo/demo.sh`（每步暂停、按回车继续，录屏用；分镜与口播稿见 [`docs/DEMO.md`](docs/DEMO.md)）。
+
 可选：接企业微信推送（不配也能跑，只是不推送）：
 
 ```bash
@@ -140,7 +142,10 @@ job-radar/
 │   └── gold_set.json        47 条人工金标（公司名已脱敏）
 ├── docs/
 │   ├── CALIBRATION.md       评分校准记录（4 个泛化错误怎么修）
+│   ├── DEMO.md              3 分钟 demo 录制包（分镜 + 口播稿）
 │   └── case_study.md        一页案例：问题 → 做法 → 结果 → 反思
+├── demo/
+│   └── demo.sh              录屏用演示脚本（/tmp 干净副本，不碰真实数据）
 ├── tests/                   20 个单测（评分、金标、熔断、冷却、分片）
 ├── schema.sql
 ├── config.json
