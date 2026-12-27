@@ -19,7 +19,7 @@ python3 -m radar.main run         # 离线跑一轮（fixture：22 条构造岗�
 python3 -m unittest discover -s tests -v    # 20 个测试
 ```
 
-想看完整演示：`bash demo/demo.sh`（每步暂停、按回车继续，录屏用；分镜与口播稿见 [`docs/DEMO.md`](docs/DEMO.md)）。
+想看完整演示：`bash demo/demo.sh`（每步自动停 7 秒，`DEMO_PACE` 可调，`--step` 改为按回车；分镜与口播稿见 [`docs/DEMO.md`](docs/DEMO.md)）。
 
 可选：接企业微信推送（不配也能跑，只是不推送）：
 

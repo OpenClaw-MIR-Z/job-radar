@@ -1,27 +1,45 @@
 #!/usr/bin/env bash
 # job-radar · 3 分钟演示脚本（录屏用）
 #
-# 用法（在仓库根目录执行）：
-#   bash demo/demo.sh          # 每步暂停，按回车继续 —— 录屏用这个
-#   bash demo/demo.sh --auto   # 不暂停，自动连续跑
+# 用法（在任意目录都行）：
+#   bash demo/demo.sh              # 自动播放：每步停 DEMO_PACE 秒（默认 7），不需要按键
+#   DEMO_PACE=10 bash demo/demo.sh # 每步停 10 秒（语速慢/要加话时用）
+#   bash demo/demo.sh --step       # 手动模式：每步按回车继续
 #
 # 说明：脚本会把仓库拷一份干净副本到 /tmp/job-radar-demo/ 再跑，
 #       不碰仓库自己的 data/，也不联网、不接触任何真实账号。
 
 set -u
 
-AUTO=0
-[ "${1:-}" = "--auto" ] && AUTO=1
+STEP=0
+PACE="${DEMO_PACE:-7}"
+for a in "$@"; do
+  case "$a" in
+    --step) STEP=1 ;;
+    --auto) STEP=0 ;;
+    *) ;;
+  esac
+done
 
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
+if [ ! -d "$SRC/radar" ] || [ ! -f "$SRC/config.json" ]; then
+  echo "× 找不到 job-radar 仓库：脚本位置是 $SRC" >&2
+  echo "  请在仓库根目录执行：bash demo/demo.sh" >&2
+  exit 1
+fi
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "× 没找到 python3，请先安装 Python 3.10+" >&2
+  exit 1
+fi
+
 DEMO_DIR="/tmp/job-radar-demo"
 
 pause() {
-  if [ "$AUTO" = "1" ]; then
-    sleep 1
-  else
-    printf '\n  >>> 按回车继续（录屏时停在这里念口播）... '
+  if [ "$STEP" = "1" ]; then
+    printf '\n  >>> 按回车继续... '
     read -r _
+  else
+    sleep "$PACE"
   fi
 }
 
@@ -31,7 +49,7 @@ mkdir -p "$DEMO_DIR"
 cp -R "$SRC/radar" "$SRC/fixtures" "$SRC/tests" "$SRC/config.json" "$SRC/schema.sql" "$DEMO_DIR/"
 cd "$DEMO_DIR" || exit 1
 
-clear 2>/dev/null || true
+if [ -t 1 ]; then clear 2>/dev/null || true; fi
 printf '\033[1mjob-radar · 3 分钟演示\033[0m\n'
 printf '干净副本：%s（不碰真实数据、不联网）\n' "$DEMO_DIR"
 pause
