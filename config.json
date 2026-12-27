@@ -1,0 +1,594 @@
+{
+  "_comment": "job-radar 配置：所有词表、权重、阈值都在这里，改配置不改代码。",
+  "monitor": {
+    "_comment": "城市 × 关键词 是任务矩阵。任务数 = cities × queries × pages_per_task；超出 rate_limit 上限会被截断。",
+    "cities": [
+      "深圳",
+      "广州",
+      "珠海"
+    ],
+    "queries": [
+      "AI产品经理",
+      "大模型产品经理",
+      "AI落地",
+      "AI解决方案",
+      "AI项目经理",
+      "AI运营",
+      "AI应用",
+      "智能体",
+      "运营总监"
+    ],
+    "pages_per_task": 1
+  },
+  "rate_limit": {
+    "_comment": "任务上限：防止单轮任务过多；真实平台 API 有速率限制时这里兜底。",
+    "max_tasks_per_run": 6,
+    "max_page_per_query_city": 3
+  },
+  "source": {
+    "_comment": "数据源。公开版只带离线 fixture；接真实数据源时实现 radar/sources.py 里的 search/detail 两个方法即可。",
+    "fixture": "fixtures/sample_search.json"
+  },
+  "detail": {
+    "_comment": "详情（JD 正文）是逐条请求，最贵的一步。只给 fit S/A/B 的新岗位补。",
+    "max_per_run": 5
+  },
+  "analyze": {
+    "_comment": "结构化层：AI 子领域词表 + 职级规则。",
+    "ai_subdomains": {
+      "大模型": [
+        "大模型",
+        "LLM",
+        "GPT",
+        "千亿参数",
+        "预训练",
+        "微调",
+        "SFT",
+        "RLHF",
+        "基座模型",
+        "MoE",
+        "大语言模型"
+      ],
+      "AIGC": [
+        "AIGC",
+        "生成式",
+        "文生图",
+        "文生视频",
+        "Diffusion",
+        "Stable Diffusion",
+        "图像生成",
+        "视频生成",
+        "TTS",
+        "语音合成",
+        "数字人"
+      ],
+      "多模态": [
+        "多模态",
+        "VLM",
+        "图文理解",
+        "跨模态",
+        "视觉语言"
+      ],
+      "NLP": [
+        "NLP",
+        "自然语言处理",
+        "文本分类",
+        "语义理解",
+        "对话系统",
+        "知识图谱",
+        "信息抽取",
+        "文本挖掘"
+      ],
+      "CV": [
+        "计算机视觉",
+        "图像识别",
+        "目标检测",
+        "图像分割",
+        "OCR",
+        "人脸识别",
+        "视频理解",
+        "姿态估计",
+        "3D视觉",
+        "点云"
+      ],
+      "推荐搜索": [
+        "推荐算法",
+        "搜索算法",
+        "召回",
+        "排序",
+        "CTR",
+        "广告算法",
+        "个性化",
+        "搜索引擎"
+      ],
+      "语音": [
+        "语音识别",
+        "ASR",
+        "声学模型",
+        "语音交互",
+        "说话人"
+      ],
+      "Agent": [
+        "Agent",
+        "智能体",
+        "RAG",
+        "检索增强",
+        "Prompt工程",
+        "Function Calling",
+        "工作流编排",
+        "工具调用"
+      ],
+      "具身智能": [
+        "具身智能",
+        "机器人",
+        "运动控制",
+        "SLAM",
+        "自动驾驶",
+        "机械臂",
+        "强化学习"
+      ],
+      "数据平台": [
+        "数据挖掘",
+        "特征工程",
+        "MLOps",
+        "推理优化",
+        "模型部署",
+        "训练框架",
+        "算力调度",
+        "模型压缩",
+        "量化蒸馏"
+      ]
+    },
+    "seniority_rules": [
+      {
+        "level": "实习",
+        "patterns": [
+          "实习",
+          "在校",
+          "日常实习"
+        ]
+      },
+      {
+        "level": "管理",
+        "patterns": [
+          "总监",
+          "负责人",
+          "Leader",
+          "团队管理",
+          "经理",
+          "Head",
+          "VP"
+        ]
+      },
+      {
+        "level": "专家",
+        "patterns": [
+          "专家",
+          "架构师",
+          "科学家",
+          "Principal",
+          "Staff",
+          "技术负责人"
+        ]
+      },
+      {
+        "level": "高级",
+        "patterns": [
+          "高级",
+          "资深",
+          "Senior",
+          "5-10年",
+          "5年以上",
+          "3-5年"
+        ]
+      },
+      {
+        "level": "初级",
+        "patterns": [
+          "初级",
+          "应届",
+          "1-3年",
+          "1年以内",
+          "经验不限"
+        ]
+      }
+    ]
+  },
+  "fit": {
+    "_comment": "个人求职匹配评分（主线）。硬门槛 → 加权 → 风险封顶；改词表/权重只改这里，不动代码。示例画像见 radar/fit.py 顶部。",
+    "salary_floor": 20000,
+    "salary_edge_floor": 18000,
+    "tiers": {
+      "S": 80,
+      "A": 66,
+      "B": 52
+    },
+    "target_cities": {
+      "深圳": 5,
+      "广州": 4,
+      "珠海": 3
+    },
+    "other_base": 6,
+    "ai_keywords": [
+      "ai",
+      "人工智能",
+      "大模型",
+      "llm",
+      "智能体",
+      "agent",
+      "aigc",
+      "机器学习",
+      "多模态",
+      "数字人",
+      "算法",
+      "具身",
+      "机器人",
+      "自动化",
+      "智能化",
+      "gpt",
+      "rag",
+      "提示词"
+    ],
+    "exclude_title": [
+      "合伙人",
+      "创业",
+      "代理",
+      "招商",
+      "加盟",
+      "导师",
+      "讲师",
+      "培训",
+      "学徒",
+      "招生",
+      "学员",
+      "课程",
+      "兼职",
+      "日结",
+      "时薪",
+      "实习",
+      "应届",
+      "校招",
+      "销售",
+      "电销",
+      "客户经理",
+      "渠道经理",
+      "催收",
+      "客服",
+      "标注",
+      "主播",
+      "编导",
+      "剪辑",
+      "老师"
+    ],
+    "exclude_any": [
+      "合伙人",
+      "长期兼职",
+      "兼职",
+      "学徒",
+      "招生",
+      "招转培",
+      "外包",
+      "驻场",
+      "派遣",
+      "人力服务",
+      "猎头",
+      "rpo",
+      "日结",
+      "项目共创",
+      "带资源"
+    ],
+    "reject_education": [
+      "硕士",
+      "博士"
+    ],
+    "role_families": [
+      {
+        "key": "tech_strong",
+        "label": "技术研发",
+        "base": 0,
+        "needs_ai": false,
+        "patterns": [
+          "算法工程师",
+          "开发工程师",
+          "算法专家",
+          "开发专家",
+          "算法架构师",
+          "算法研究员",
+          "研发工程师",
+          "研发专家",
+          "算法负责人",
+          "全栈",
+          "测试开发",
+          "技术专家"
+        ]
+      },
+      {
+        "key": "tech_core",
+        "label": "技术研发",
+        "base": 0,
+        "needs_ai": false,
+        "veto_patterns": [
+          "运营",
+          "产品",
+          "设计",
+          "商业",
+          "销售",
+          "业务负责人",
+          "业务经理",
+          "业务拓展"
+        ],
+        "patterns": [
+          "开发",
+          "算法",
+          "架构",
+          "编程",
+          "研发",
+          "技术经理",
+          "技术专家",
+          "技术总监",
+          "python",
+          "java",
+          "c++",
+          "golang",
+          "数据挖掘",
+          "机器学习",
+          "深度学习"
+        ]
+      },
+      {
+        "key": "ai_ops",
+        "label": "AI运营",
+        "base": 34,
+        "needs_ai": true,
+        "patterns": [
+          "运营",
+          "增长",
+          "社群",
+          "私域"
+        ]
+      },
+      {
+        "key": "ai_pm",
+        "label": "AI产品",
+        "base": 32,
+        "needs_ai": true,
+        "patterns": [
+          "产品经理",
+          "产品负责人",
+          "产品总监",
+          "产品"
+        ]
+      },
+      {
+        "key": "ai_delivery",
+        "label": "AI落地/交付",
+        "base": 35,
+        "needs_ai": true,
+        "patterns": [
+          "落地",
+          "实施",
+          "交付",
+          "解决方案",
+          "项目经理",
+          "项目统筹",
+          "应用",
+          "部署",
+          "fde"
+        ]
+      },
+      {
+        "key": "ai_lead",
+        "label": "AI负责人",
+        "base": 34,
+        "needs_ai": true,
+        "patterns": [
+          "ai经理",
+          "ai总监",
+          "ai负责人",
+          "ai部门负责人",
+          "大模型负责人",
+          "智能体负责人",
+          "aigc负责人"
+        ]
+      },
+      {
+        "key": "tech_engineer",
+        "label": "技术研发",
+        "base": 0,
+        "needs_ai": false,
+        "patterns": [
+          "工程师",
+          "研究员",
+          "科学家",
+          "测试",
+          "运维",
+          "嵌入式",
+          "后端",
+          "前端",
+          "客户端",
+          "plc",
+          "调试"
+        ]
+      },
+      {
+        "key": "fallback_ops",
+        "label": "运营保底",
+        "base": 15,
+        "needs_ai": false,
+        "patterns": [
+          "运营总监",
+          "运营总经理",
+          "区域运营",
+          "运营经理",
+          "总经理",
+          "店长",
+          "督导"
+        ]
+      },
+      {
+        "key": "sales",
+        "label": "销售/渠道",
+        "base": 0,
+        "needs_ai": false,
+        "patterns": [
+          "销售",
+          "客户经理",
+          "渠道经理",
+          "商务经理",
+          "招商",
+          "业务负责人",
+          "业务拓展",
+          "业务经理",
+          "bd"
+        ]
+      }
+    ],
+    "zero_to_one_patterns": [
+      "从0到1",
+      "从 0 到 1",
+      "0-1",
+      "0到1",
+      "从零",
+      "组建",
+      "搭建",
+      "新业务",
+      "新方向",
+      "初创",
+      "首任",
+      "一号位",
+      "操盘",
+      "建团队",
+      "开创"
+    ],
+    "transferable_patterns": [
+      "运营",
+      "流程",
+      "sop",
+      "团队管理",
+      "跨部门",
+      "客户成功",
+      "交付",
+      "增长",
+      "私域",
+      "tob",
+      "产业带",
+      "电商",
+      "本地生活",
+      "门店",
+      "获客",
+      "转化",
+      "复盘",
+      "标准化",
+      "落地"
+    ],
+    "commission_patterns": [
+      "提成",
+      "保底工资"
+    ],
+    "big_scales": [
+      "1000-9999人",
+      "10000人以上"
+    ],
+    "mid_scales": [
+      "100-499人",
+      "500-999人"
+    ],
+    "small_scales": [
+      "20-99人"
+    ],
+    "micro_scales": [
+      "0-20人",
+      "20人以下",
+      "少于15人"
+    ],
+    "weights": {
+      "ai_title": 15,
+      "ai_other": 8,
+      "zero_to_one": [
+        8,
+        12
+      ],
+      "exp": {
+        "经验不限": 10,
+        "1年以内": 4,
+        "1-3年": 7,
+        "3-5年": 8,
+        "5-10年": 10,
+        "10年以上": 10
+      },
+      "exp_default": 5,
+      "edu": {
+        "学历不限": 12,
+        "大专": 11,
+        "中专/中技": 12,
+        "高中": 12,
+        "初中及以下": 12,
+        "本科": 3
+      },
+      "edu_default": 5,
+      "salary": {
+        "gte_30000": 14,
+        "gte_25000": 12,
+        "gte_20000": 10,
+        "edge": 4,
+        "negotiable": 6
+      },
+      "months_ge_14": 2,
+      "transferable_per_hit": 2,
+      "transferable_cap": 8,
+      "platform": {
+        "big": 4,
+        "mid": 2,
+        "small": 1,
+        "listed": 2,
+        "cap": 5
+      },
+      "city_default": 0,
+      "risk_commission": -4,
+      "risk_micro": -3
+    }
+  },
+  "output": {
+    "db_path": "data/radar.db",
+    "export_dir": "exports",
+    "export_include_fields": [
+      "job_id",
+      "title",
+      "company",
+      "city",
+      "district",
+      "salary_raw",
+      "salary_min",
+      "salary_max",
+      "experience",
+      "education",
+      "labels",
+      "fit_tier",
+      "fit_score",
+      "fit_track",
+      "fit_role",
+      "fit_reason",
+      "fit_flags",
+      "ai_subdomain",
+      "seniority",
+      "first_seen_at",
+      "last_seen_at",
+      "security_id"
+    ]
+  },
+  "push": {
+    "_comment": "企业微信群机器人 markdown。webhook 不进仓库，放 .env 的 WECOM_WEBHOOK 环境变量。",
+    "wecom_webhook_env": "WECOM_WEBHOOK",
+    "top_n": 8,
+    "max_content_bytes": 4000,
+    "push_when_no_new": true,
+    "alert_on_circuit_break": true
+  },
+  "risk": {
+    "_comment": "熔断冷却闸：数据源返回 ENVIRONMENT_RISK 时写冷却，到期前跳过采集（run --force 可绕过）。",
+    "cooldown_hours": 24,
+    "cooldown_codes": [
+      "ENVIRONMENT_RISK"
+    ]
+  }
+}

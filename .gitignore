@@ -1,0 +1,17 @@
+# 运行产物
+data/
+exports/
+*.db
+*.db-shm
+*.db-wal
+
+# 密钥
+.env
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# 系统
+.DS_Store
