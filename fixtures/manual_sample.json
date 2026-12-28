@@ -1,0 +1,48 @@
+{
+  "_comment": "半自动复核输入样例（公司名与岗位均为虚构，脱敏）。格式：date/source/note/jobs[]；每个 JSON 对应一个城市/一屏。真实使用时把浏览器里人工翻页看到的卡片抄成同样结构即可。",
+  "date": "2026-12-28",
+  "source": "示例招聘平台 · 手动翻页 · 深圳 · 关键词「AI产品经理」（一页 4 条，整页翻完）",
+  "note": "DOM 只给链接，薪资/经验/学历来自页面卡片人工抄录；公司规模/阶段/行业未采集",
+  "jobs": [
+    {
+      "title": "智能体应用产品经理",
+      "company": "云帆科技",
+      "salary_raw": "30-45K·15薪",
+      "experience": "3-5年",
+      "education": "学历不限",
+      "city": "深圳"
+    },
+    {
+      "title": "AI产品经理（0-1新业务）",
+      "company": "星澜智能科技",
+      "salary_raw": "25-40K·14薪",
+      "experience": "经验不限",
+      "education": "本科",
+      "city": "深圳"
+    },
+    {
+      "title": "初级AI产品经理",
+      "company": "衡石数据",
+      "salary_raw": "18-25K",
+      "experience": "经验不限",
+      "education": "本科",
+      "city": "深圳"
+    },
+    {
+      "title": "AI销售经理",
+      "company": "智推科技",
+      "salary_raw": "20-30K",
+      "experience": "3-5年",
+      "education": "本科",
+      "city": "深圳"
+    },
+    {
+      "title": "AI产品经理",
+      "company": "小豆科技",
+      "salary_raw": "12-16K",
+      "experience": "经验不限",
+      "education": "本科",
+      "city": "深圳"
+    }
+  ]
+}

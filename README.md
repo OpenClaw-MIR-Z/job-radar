@@ -18,7 +18,7 @@
 python3 -m radar.main check       # 环境体检：配置 / 数据源 / 金标 / 冷却状态
 python3 -m radar.main backtest    # 金标回测：47/47
 python3 -m radar.main run         # 离线跑一轮（fixture：22 条构造岗位）
-python3 -m unittest discover -s tests -v    # 26 个测试
+python3 -m unittest discover -s tests -v    # 31 个测试
 ```
 
 想看完整演示：`bash demo/demo.sh`（每步自动停 7 秒，`DEMO_PACE` 可调，`--step` 改为按回车；分镜与口播稿见 [`docs/DEMO.md`](docs/DEMO.md)）。
@@ -121,7 +121,7 @@ python3 -m radar.main run --push
 2. **硬门槛先于加权。** 先筛掉不看学历的销售岗，再谈加分；否则「高薪 + 名企 + 0→1」会把一个销售岗顶进 S。
 3. **封顶（cap）而不是扣分。** 本科门槛不该把一条好岗位扣到 C，但也不该让它排在「学历不限」前面——封顶 A 就够了，标签写明「可争取」，由人来决定。
 4. **失败优先设计。** 数据源会拦、会限流。`SourceBlocked` → 立即熔断（不重试、不绕过）→ 写 24h 冷却闸 → 后续调度直接跳过；任务游标按**实际成功数**在完整任务矩阵里环形推进，被截断的任务下轮优先补上，尾部任务不会被饿死。
-5. **评测先行。** 先定义「什么算对」，再改规则；每次改动都跑 `backtest` 和 26 个单测。
+5. **评测先行。** 先定义「什么算对」，再改规则；每次改动都跑 `backtest` 和 31 个单测。
 
 ---
 
@@ -141,14 +141,17 @@ job-radar/
 │   └── main.py          CLI 编排
 ├── fixtures/
 │   ├── sample_search.json   22 条构造岗位（覆盖 S/A/B/保底/reject 五档）
+│   ├── manual_sample.json   半自动复核输入样例（4 条构造岗位）
 │   └── gold_set.json        47 条人工金标（公司名已脱敏）
 ├── docs/
 │   ├── CALIBRATION.md       评分校准记录（4 个泛化错误怎么修）
 │   ├── DEMO.md              3 分钟 demo 录制包（分镜 + 口播稿）
 │   └── case_study.md        一页案例：问题 → 做法 → 结果 → 反思
+├── scripts/
+│   └── manual_review.py     半自动复核：人工抄录 JSON → fit 评分 → 报告 / 企微
 ├── demo/
 │   └── demo.sh              录屏用演示脚本（/tmp 干净副本，不碰真实数据）
-├── tests/                   26 个单测（评分、金标、熔断、冷却、分片）
+├── tests/                   31 个单测（评分、金标、熔断、冷却、分片、半自动）
 ├── schema.sql
 ├── config.json
 └── .env.example
@@ -169,6 +172,40 @@ job-radar/
 | `python3 -m radar.main cooldown [--clear]` | 查看 / 清除冷却闸 |
 
 退出码：`0` 正常；`3` 熔断或冷却中（调度器据此决定是否补跑）。
+
+## 平台风控时：半自动复核
+
+主采集器碰到平台风控会熔断、写冷却闸，到期前不再发请求。真到了这两周还想看岗位，就走**半自动**：
+用自己的浏览器翻页，把卡片抄成 JSON，再用同一个 `fit` 口径出报告 —— **评分逻辑一行不改**，
+所以「半自动看的」和「自动看的」是同一把尺子。
+
+输入格式（一个 JSON 对应一个城市 / 一屏）：
+
+```json
+{
+  "date": "2026-12-28",
+  "source": "示例招聘平台 · 手动翻页 · 深圳 · 关键词「AI产品经理」",
+  "note": "可选说明",
+  "jobs": [
+    {"title": "AI产品经理（0-1新业务）", "company": "星澜智能科技", "salary_raw": "25-40K·14薪",
+     "experience": "经验不限", "education": "本科", "city": "深圳"}
+  ]
+}
+```
+
+```bash
+python3 scripts/manual_review.py fixtures/manual_sample.json          # 样例报告（打印到 stdout）
+python3 scripts/manual_review.py today/*.json --out report.md         # 写报告
+python3 scripts/manual_review.py today/*.json --compare yesterday/*.json --out report.md
+python3 scripts/manual_review.py today/*.json --push                  # 推企微摘要（需 WECOM_WEBHOOK）
+```
+
+报告包含：S/A 级表格（分数、城市、岗位、公司、薪资、经验/学历）、标记汇总（本科门槛 / 薪资边缘等）、
+B 级边缘列表、C 级原因分布与典型、以及可选的「对比上一次」新进 / 掉出。
+输入缺 `jobs` 或缺 `title` / `company` 会直接报错退出（`rc=2`），不静默跳过。
+
+设计取舍：这条路的输入是人抄的，**不做任何自动补全**（公司规模 / JD / 标签都没有），
+所以平台的加分会比自动链路少 —— 分数只用于同口径下排序和筛掉硬门槛，不追求绝对可比。
 
 ## 接真实数据源
 
